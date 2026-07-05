@@ -6,121 +6,61 @@ A complete CI/CD pipeline setup for a microservices architecture with 13 service
 
 ## Pipeline Architecture
 
-```
-  Developer                GitLab                Jenkins                Nexus              ArgoCD              K3s Cluster
-  ┌───────┐              ┌─────────┐          ┌──────────┐          ┌─────────┐       ┌──────────┐       ┌───────────────┐
-  │  Push │ ──────────▶  │  Repo   │ ───────▶ │  Webhook │          │         │       │          │       │               │
-  │ Code  │              │ (devops)│   trigger│  Build   │          │ Docker  │       │  Server  │       │  demo-app     │
-  └───────┘              └─────────┘          │  Starts  │          │ Registry│       │          │       │  namespace    │
-                                              └────┬─────┘          └─────────┘       └────┬─────┘       │               │
-                                                    │                                      │              │  ┌─────────┐  │
-                                                    ▼                                      │              │  │  web    │  │
-                                         ┌────────────────────┐                        │              │  ├─────────┤  │
-                                         │ STAGE 1: Checkout  │                        │              │  │  api    │  │
-                                         │ Pull app repo code │                        │              │  ├─────────┤  │
-                                         └────────┬───────────┘                        │              │  │ greeter │  │
-                                                  │                                      │              │  ├─────────┤  │
-                                                  ▼                                      │              │  │  auth   │  │
-                                         ┌────────────────────┐                        │              │  ├─────────┤  │
-                                         │ STAGE 2: Detect    │                        │              │  │ billing │  │
-                                         │ Changed Services   │                        │              │  ├─────────┤  │
-                                         │                    │                        │              │  │  cart   │  │
-                                         │  git diff          │                        │              │  ├─────────┤  │
-                                         │  prev..current     │                        │              │  │ catalog │  │
-                                         │                    │                        │              │  ├─────────┤  │
-                                         │  e.g: [auth, cart, │                        │              │  │  ...    │  │
-                                         │       payment]     │                        │              │  ├─────────┤  │
-                                         └────────┬───────────┘                        │              │  │  user   │  │
-                                                  │                                      │              │  └─────────┘  │
-                                                  ▼                                      │              └───────────────┘
-                                         ┌────────────────────┐   push images           │                     ▲
-                                         │ STAGE 3: Build &   │ ─────────────────────▶  │                     │
-                                         │ Push Images        │                         │                     │
-                                         │ (only changed)     │                         │                     │
-                                         └────────┬───────────┘                         │                     │
-                                                  │                                      │                     │
-                                                  ▼                                      │                     │
-                                         ┌────────────────────┐                        │                     │
-                                         │ STAGE 4: Update    │  commit + push          │                     │
-                                         │ K8s Manifests      │ ──────────────────────▶ │                     │
-                                         │ (only changed)     │   back to GitLab        │                     │
-                                         └────────┬───────────┘                         │                     │
-                                                  │                                      │                     │
-                                                  ▼                                      │                     │
-                                         ┌───────────────────────────────────────────────────┐                 │
-                                         │ STAGE 5: ArgoCD Sync Status                       │                 │
-                                         │                                                   │                 │
-                                         │  ┌─────────────────────────────────────────────┐  │                 │
-                                         │  │  docker run --rm argocd-runner:latest       │  │                 │
-                                         │  │                                             │  │                 │
-                                         │  │  1. argocd app get --refresh                │ ─┼──────────────▶  │                 │
-                                         │  │     (pull latest Git state)                 │  │   refresh        │                 │
-                                         │  │                                             │  │                 │                 │
-                                         │  │  2. argocd app sync demo-app                │  │                 │                 │
-                                         │  │     --resource apps:Deployment:auth         │ ─┼──────────────▶  │   sync ONLY     │
-                                         │  │     --resource :Service:auth                │  │   targeted       │   auth + cart   │
-                                         │  │     --resource apps:Deployment:cart         │  │   sync           │   + payment     │
-                                         │  │     --resource :Service:cart                │  │                 │   resources      │
-                                         │  │     --resource apps:Deployment:payment      │  │                 │                 │
-                                         │  │     --resource :Service:payment             │  │                 │                 │
-                                         │  │                                             │  │                 │
-                                         │  │  3. argocd app wait --sync --timeout 60     │  │                 │                 │
-                                         │  │     (wait for each resource to sync)        │  │                 │                 │
-                                         │  │                                             │  │                 │
-                                         │  │  4. Report sync + health status per service │  │                 │                 │
-                                         │  └─────────────────────────────────────────────┘  │                 │
-                                         └───────────────────────────────────────────────────┘                 │
-                                                                                                                 │
-                                                                                                    ┌──────────┴──────────┐
-                                                                                                    │  ArgoCD deploys     │
-                                                                                                    │  only changed pods  │
-                                                                                                    │                     │
-                                                                                                    │  auth   ──▶ Updated │
-                                                                                                    │  cart   ──▶ Updated │
-                                                                                                    │  payment──▶ Updated │
-                                                                                                    │  web    ──▶ Untouched│
-                                                                                                    │  api    ──▶ Untouched│
-                                                                                                    │  ...    ──▶ Untouched│
-                                                                                                    └─────────────────────┘
+```mermaid
+flowchart LR
+    Dev([Developer<br/>Push Code]) --> GitLab[GitLab Repo<br/>devops]
+    GitLab -->|webhook trigger| Jenkins[Jenkins<br/>Build Starts]
+    Jenkins --> Nexus[(Nexus<br/>Docker Registry)]
+    Jenkins -->|commit + push<br/>manifests| GitLab
+    Jenkins -->|targeted sync| ArgoCD[ArgoCD Server]
+    ArgoCD -->|deploys only<br/>changed pods| K3s[K3s Cluster<br/>demo-app namespace]
+
+    subgraph Jenkins Pipeline
+        S1[STAGE 1: Checkout<br/>Pull app repo code]
+        S2[STAGE 2: Detect Changed Services<br/>git diff prev..current<br/>e.g. auth, cart, payment]
+        S3[STAGE 3: Build & Push Images<br/>only changed services]
+        S4[STAGE 4: Update K8s Manifests<br/>only changed services]
+        S5["STAGE 5: ArgoCD Sync Status<br/>argocd app get --refresh<br/>argocd app sync --resource ...<br/>argocd app wait --sync<br/>Report status per service"]
+
+        S1 --> S2 --> S3 --> S4 --> S5
+    end
+
+    S3 -->|push images| Nexus
+    S4 -->|commit + push| GitLab
+    S5 -->|refresh + targeted sync| ArgoCD
+
+    subgraph K3s Cluster - demo-app
+        web[web]
+        api[api]
+        greeter[greeter]
+        auth[auth - updated]
+        billing[billing]
+        cart[cart - updated]
+        catalog[catalog]
+        payment[payment - updated]
+        user[user]
+    end
 ```
 
 ### Before vs After
 
-```
-  BEFORE (Auto-Sync — All Resources)              AFTER (Targeted Sync — Only Changed)
-  ===================================              ====================================
+```mermaid
+flowchart LR
+    subgraph BEFORE["BEFORE: Auto-Sync All Resources"]
+        B1[Developer changes 1 service] --> B2[Jenkins pushes manifest]
+        B2 --> B3[ArgoCD auto-sync triggers]
+        B3 --> B4["Syncs ALL 26+ resources<br/>web, api, greeter, auth, billing,<br/>cart, catalog, ..., user, ingress, secret"]
+        B4 --> B5["FAIL: Server overwhelmed<br/>Sync hangs<br/>Manual intervention"]
+    end
 
-  Developer changes 1 service                     Developer changes 3 services
-         │                                                │
-         ▼                                                ▼
-  Jenkins pushes manifest                Jenkins pushes manifest
-         │                                                │
-         ▼                                                ▼
-  ArgoCD auto-sync triggers              Jenkins triggers targeted sync
-         │                                                │
-         ▼                                                ▼
-  ┌─────────────────────────┐            ┌──────────────────────────────┐
-  │  Syncs ALL 26+ resources │            │  Syncs only 6 resources:     │
-  │                          │            │  apps:Deployment:auth        │
-  │  web      ──▶ Synced     │            │  :Service:auth               │
-  │  api      ──▶ Synced     │            │  apps:Deployment:cart        │
-  │  greeter  ──▶ Synced     │            │  :Service:cart               │
-  │  auth     ──▶ Synced     │            │  apps:Deployment:payment     │
-  │  billing  ──▶ Synced     │            │  :Service:payment            │
-  │  cart     ──▶ Synced     │            └──────────────────────────────┘
-  │  catalog  ──▶ Synced     │                          │
-  │  ...                    │                          ▼
-  │  user     ──▶ Synced     │            ┌──────────────────────────────┐
-  │  ingress  ──▶ Synced     │            │  Result: Fast, reliable,     │
-  │  secret   ──▶ Synced     │            │  no server overload          │
-  └─────────────────────────┘            └──────────────────────────────┘
-         │
-         ▼
-  ┌─────────────────────────┐
-  │  Server overwhelmed     │
-  │  Sync hangs             │
-  │  Manual intervention    │
-  └─────────────────────────┘
+    subgraph AFTER["AFTER: Targeted Sync Only Changed"]
+        A1[Developer changes 3 services] --> A2[Jenkins pushes manifest]
+        A2 --> A3[Jenkins triggers targeted sync]
+        A3 --> A4["Syncs only 6 resources:<br/>Deployment:auth, Service:auth<br/>Deployment:cart, Service:cart<br/>Deployment:payment, Service:payment"]
+        A4 --> A5["OK: Fast, reliable,<br/>no server overload"]
+    end
+
+    B5 ~~~ A1
 ```
 
 ## What This Represents
