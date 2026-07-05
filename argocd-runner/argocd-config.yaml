@@ -1,0 +1,13 @@
+contexts:
+  - name: <ARGOCD_CONTEXT_NAME>
+    server: <ARGOCD_SERVER>
+    user: <ARGOCD_USER>
+current-context: <ARGOCD_CONTEXT_NAME>
+prompts-enabled: false
+servers:
+  - grpc-web-root-path: ""
+    insecure: true
+    server: <ARGOCD_SERVER>
+users:
+  - auth-token: <ARGOCD_AUTH_TOKEN>
+    name: <ARGOCD_USER>

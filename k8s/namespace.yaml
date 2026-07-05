@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo-app
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nexus-registry-secret
+  namespace: demo-app
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: eyJhdXRocyI6eyIxOTIuMTY4LjMxLjc2OjMwMDgyIjp7InVzZXJuYW1lIjoiYWRtaW4iLCJwYXNzd29yZCI6Ik5leHVzMTIzISIsImVtYWlsIjoiYWRtaW5AbG9jYWwifX19
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: demo-app
+imagePullSecrets:
+  - name: nexus-registry-secret
